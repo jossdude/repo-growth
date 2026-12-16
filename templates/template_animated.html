@@ -313,6 +313,33 @@
   }
   .key i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
   .key b { color: var(--text-3); font-weight: 400; font-variant-numeric: tabular-nums; }
+  /* File-type keys double as buttons that pick a type out (same as clicking
+     its donut slice); the rest fade so the chosen one reads at a glance. */
+  #extsLegend .key { cursor: pointer; transition: opacity .15s; }
+  #extsLegend.has-sel .key:not(.sel) { opacity: .4; }
+  #extsLegend .key.sel { color: var(--text); }
+
+  /* Hover read-out for the file-type stack: every type's lines and share at
+     the commit under the cursor, top-to-bottom in the same order as the bands. */
+  .chart-tip {
+    position: absolute; top: 0; left: 0; z-index: 5;
+    pointer-events: none;
+    background: var(--surface); color: var(--text);
+    border: 1px solid rgba(127,127,127,.25); border-radius: 10px;
+    box-shadow: 0 8px 28px rgba(0,0,0,.35);
+    padding: 10px 12px; min-width: 190px;
+    font-size: 12px; line-height: 1.45;
+  }
+  .chart-tip[hidden] { display: none; }
+  .chart-tip .tip-head { color: var(--text-2); font-family: var(--mono); font-size: 11px; margin-bottom: 6px; white-space: nowrap; }
+  .chart-tip .tip-row { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .chart-tip .tip-row i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .chart-tip .tip-row span { flex: 1; }
+  .chart-tip .tip-row b { font-weight: 400; color: var(--text-3); font-variant-numeric: tabular-nums; margin-left: 10px; }
+  .chart-tip .tip-row em { font-style: normal; font-variant-numeric: tabular-nums; min-width: 44px; text-align: right; }
+  .chart-tip .tip-row.sel { font-weight: 600; }
+  .chart-tip .tip-row.sel b { color: var(--text); }
+  .chart-tip .tip-total { border-top: 1px solid rgba(127,127,127,.25); margin-top: 6px; padding-top: 6px; color: var(--text-2); }
 
   /* ---------- Finale ---------- */
   .finale {
@@ -501,7 +528,7 @@
       </div>
     </div>
     <div class="plot">
-      <div class="main"><canvas id="extsChart"></canvas></div>
+      <div class="main"><canvas id="extsChart"></canvas><div class="chart-tip" id="extsTip" hidden></div></div>
       <div class="donut"><canvas id="extsDonut"></canvas></div>
     </div>
     <div class="foot"><div class="legend" id="extsLegend"></div><div class="axis-toggle" role="group" aria-label="X axis"><button type="button" data-axis="commit">By commit</button><button type="button" data-axis="date">By date</button></div></div>
@@ -1024,7 +1051,8 @@ function drawAnimatedTestShare(canvas, data, progress) {
 
 /* ---------------- Stacked chart ---------------- */
 
-function drawAnimatedStacked(canvas, data, exts, colors, progress) {
+function drawAnimatedStacked(canvas, data, exts, colors, progress, opts) {
+  opts = opts || {};
   const { ctx, W, H } = setupCanvas(canvas);
   const n = data.length;
   if (n < 2 || !exts.length) return null;
@@ -1064,7 +1092,7 @@ function drawAnimatedStacked(canvas, data, exts, colors, progress) {
   }
   if (partial.length < 2) {
     playheadLine(ctx, partial[0].x, PAD.top, base, 'rgba(255,255,255,0.5)');
-    return { edgeIdx: full, edgeExt: partial.length ? partial[0].m : {} };
+    return { edgeIdx: full, edgeExt: partial.length ? partial[0].m : {}, xAt, top: PAD.top, base };
   }
 
   // Cumulative *fractions* of each point's total. A commit with no lines at all
@@ -1095,7 +1123,8 @@ function drawAnimatedStacked(canvas, data, exts, colors, progress) {
       });
     }
     ctx.closePath();
-    ctx.fillStyle = rgba(colors[ei], 0.88);
+    // A picked type keeps full strength; everything else steps back.
+    ctx.fillStyle = rgba(colors[ei], opts.sel && opts.sel !== exts[ei] ? 0.28 : 0.88);
     ctx.fill();
     // A black hairline along each band's top edge keeps neighbouring hues
     // (blue/teal, orange/pink) from bleeding into one another.
@@ -1107,7 +1136,16 @@ function drawAnimatedStacked(canvas, data, exts, colors, progress) {
 
   playheadLine(ctx, partial[partial.length - 1].x, PAD.top, base, 'rgba(255,255,255,0.6)');
 
-  return { edgeIdx: full, edgeExt: partial[partial.length-1].m };
+  // Hover guide: a solid line at the commit the tooltip is describing.
+  if (opts.hover != null && opts.hover <= full) {
+    const hx = Math.round(xAt(opts.hover)) + 0.5;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(hx, PAD.top); ctx.lineTo(hx, base); ctx.stroke();
+    ctx.restore();
+  }
+
+  return { edgeIdx: full, edgeExt: partial[partial.length-1].m, xAt, top: PAD.top, base };
 }
 
 /* ---------------- Donut ---------------- */
@@ -1116,7 +1154,8 @@ function drawAnimatedStacked(canvas, data, exts, colors, progress) {
    stacked chart unrolled into a circle. Slices keep EXTS_PLUS order so a type's
    colour and angular position match where it sits in the stack beside it.
    `extInfo` is the absolute per-extension map from drawAnimatedStacked. */
-function drawDonut(canvas, extInfo, exts, colors) {
+function drawDonut(canvas, extInfo, exts, colors, sel) {
+  canvas._slices = null;
   const { ctx, W, H } = setupCanvas(canvas);
   if (W <= 0 || H <= 0) return;
   const vals = exts.map(e => Math.max(0, (extInfo && extInfo[e]) || 0));
@@ -1126,15 +1165,24 @@ function drawDonut(canvas, extInfo, exts, colors) {
   const rInner = rOuter * 0.64;
   const cx = W / 2, cy = (H - 28) / 2;
 
+  // Remembered so a click can be matched to the slice under it.
+  const slices = [];
+  canvas._slices = { cx, cy, rInner, rOuter: rOuter + 6, list: slices };
+
   let a0 = -Math.PI / 2;   // start at 12 o'clock
   vals.forEach((v, i) => {
     if (v <= 0) return;
     const a1 = a0 + (v / tot) * Math.PI * 2;
+    slices.push({ ext: exts[i], a0, a1 });
+    // The picked slice slides out a few pixels along its middle angle.
+    const picked = sel === exts[i];
+    const mid = (a0 + a1) / 2, off = picked ? 6 : 0;
+    const ox = cx + Math.cos(mid) * off, oy = cy + Math.sin(mid) * off;
     ctx.beginPath();
-    ctx.arc(cx, cy, rOuter, a0, a1);
-    ctx.arc(cx, cy, rInner, a1, a0, true);
+    ctx.arc(ox, oy, rOuter, a0, a1);
+    ctx.arc(ox, oy, rInner, a1, a0, true);
     ctx.closePath();
-    ctx.fillStyle = colors[i];
+    ctx.fillStyle = sel && !picked ? rgba(colors[i], 0.3) : colors[i];
     ctx.fill();
     // Background-coloured gap: without it, adjacent slices of a similar hue
     // merge into one wedge, and the sub-1% types vanish entirely.
@@ -1144,8 +1192,19 @@ function drawDonut(canvas, extInfo, exts, colors) {
     a0 = a1;
   });
 
-  // The hole carries the absolute total the normalised stack gave away.
   ctx.textAlign = 'center';
+  // With a type picked, the hole names it: its share, then type and lines.
+  if (sel) {
+    const si = exts.indexOf(sel), v = si >= 0 ? vals[si] : 0;
+    ctx.fillStyle = si >= 0 ? colors[si] : INK.text;
+    ctx.font = '600 22px ' + SANS;
+    ctx.fillText((v / tot * 100).toFixed(1) + '%', cx, cy + 1);
+    ctx.fillStyle = INK.t2;
+    ctx.font = AXIS_FONT;
+    ctx.fillText(extLabel(sel) + ' · ' + compact(v) + ' lines', cx, cy + 19);
+    return;
+  }
+  // The hole carries the absolute total the normalised stack gave away.
   ctx.fillStyle = INK.text;
   ctx.font = '600 22px ' + SANS;
   ctx.fillText(compact(tot), cx, cy + 3);
@@ -1497,11 +1556,7 @@ function redraw() {
   res = drawAnimatedLine(canvases.files, DATA, 'files', COLOR.files, progressState.files.current, null, true);
   if (res) updateLineReadout('files', res.edgeIdx, res.edgeValue, Math.round(res.edgeValue) === 1 ? 'file' : 'files');
 
-  res = drawAnimatedStacked(canvases.exts, DATA, EXTS_PLUS, EXT_COLORS_PLUS, progressState.exts.current);
-  if (res) {
-    renderExtsReadout(res.edgeIdx, res.edgeExt);
-    drawDonut(canvases.extsDonut, res.edgeExt, EXTS_PLUS, EXT_COLORS_PLUS);
-  }
+  redrawExts();
 
   res = drawAnimatedChurn(canvases.churn, CHURN, progressState.churn.current);
   if (res) {
@@ -1529,6 +1584,134 @@ function redraw() {
 
   $('progressFill').style.transform = `scaleX(${railCurrent})`;
 }
+
+/* ---------------- File-type chart: hover + pick ---------------- */
+
+/* Hovering the stack shows a tooltip for the nearest revealed commit and turns
+   the donut to that commit; clicking a donut slice or a legend key picks a
+   type out (click it again, or the empty middle, to let it go). */
+let extsHover = null;   // index into DATA under the cursor, or null
+let extsSel = null;     // picked extension key, or null
+let extsLast = null;    // last draw result, for mapping the cursor to a commit
+const extsTip = $('extsTip');
+
+function extValsAt(d) {
+  const m = {}; let top = 0;
+  for (const e of EXTS) { const v = (d.ext_lines && d.ext_lines[e]) || 0; m[e] = v; top += v; }
+  m['__other__'] = Math.max(0, (d.lines || 0) - top);
+  return m;
+}
+
+function redrawExts() {
+  const res = drawAnimatedStacked(canvases.exts, DATA, EXTS_PLUS, EXT_COLORS_PLUS,
+    progressState.exts.current, { hover: extsHover, sel: extsSel });
+  extsLast = res;
+  if (!res) return;
+  if (extsHover != null && extsHover > res.edgeIdx) { extsHover = null; hideExtsTip(); }
+  renderExtsReadout(res.edgeIdx, res.edgeExt);
+  const donutVals = extsHover != null ? extValsAt(DATA[extsHover]) : res.edgeExt;
+  drawDonut(canvases.extsDonut, donutVals, EXTS_PLUS, EXT_COLORS_PLUS, extsSel);
+}
+
+function hideExtsTip() { extsTip.hidden = true; }
+
+function showExtsTip(idx, mx, my) {
+  const d = DATA[idx], m = extValsAt(d);
+  const tot = EXTS_PLUS.reduce((s, e) => s + m[e], 0);
+  extsTip.textContent = '';
+  const head = document.createElement('div');
+  head.className = 'tip-head';
+  head.textContent = dateAndCommit(d, idx);
+  extsTip.appendChild(head);
+  // Top band first, so the list reads in the same order as the stack.
+  for (let i = EXTS_PLUS.length - 1; i >= 0; i--) {
+    const e = EXTS_PLUS[i];
+    const row = document.createElement('div');
+    row.className = 'tip-row' + (extsSel === e ? ' sel' : '');
+    const dot = document.createElement('i'); dot.style.background = EXT_COLORS_PLUS[i];
+    const name = document.createElement('span'); name.textContent = extLabel(e);
+    const lines = document.createElement('b'); lines.textContent = fmtInt(m[e]);
+    const pct = document.createElement('em');
+    pct.textContent = tot > 0 ? (m[e] / tot * 100).toFixed(1) + '%' : '—';
+    row.append(dot, name, lines, pct);
+    extsTip.appendChild(row);
+  }
+  const total = document.createElement('div');
+  total.className = 'tip-total';
+  total.textContent = fmtInt(tot) + ' lines in total';
+  extsTip.appendChild(total);
+
+  extsTip.hidden = false;
+  // Sit to the right of the cursor; flip left when that would run off the plot.
+  const box = extsTip.parentElement.getBoundingClientRect();
+  const tw = extsTip.offsetWidth, th = extsTip.offsetHeight;
+  let x = mx + 16;
+  if (x + tw > box.width) x = mx - 16 - tw;
+  const y = Math.max(0, Math.min(box.height - th, my - th / 2));
+  extsTip.style.transform = `translate(${Math.max(0, x)}px, ${y}px)`;
+}
+
+canvases.exts.addEventListener('pointermove', ev => {
+  const res = extsLast;
+  if (!res || !res.xAt) return;
+  const r = canvases.exts.getBoundingClientRect();
+  const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+  if (my < res.top - 4 || my > res.base + 4) { canvases.exts.dispatchEvent(new Event('pointerleave')); return; }
+  // Nearest commit already drawn — the tooltip never describes the future.
+  let best = null, bestD = Infinity;
+  for (let i = 0; i <= res.edgeIdx; i++) {
+    const dx = Math.abs(res.xAt(i) - mx);
+    if (dx < bestD) { bestD = dx; best = i; }
+  }
+  if (best == null || bestD > 40) { canvases.exts.dispatchEvent(new Event('pointerleave')); return; }
+  if (best !== extsHover) { extsHover = best; redrawExts(); }
+  showExtsTip(best, mx, my);
+});
+canvases.exts.addEventListener('pointerleave', () => {
+  hideExtsTip();
+  if (extsHover != null) { extsHover = null; redrawExts(); }
+});
+
+function sliceAt(ev) {
+  const g = canvases.extsDonut._slices;
+  if (!g) return null;
+  const r = canvases.extsDonut.getBoundingClientRect();
+  const dx = ev.clientX - r.left - g.cx, dy = ev.clientY - r.top - g.cy;
+  const dist = Math.hypot(dx, dy);
+  if (dist < g.rInner || dist > g.rOuter) return null;
+  // atan2 runs -π..π; slices start at -π/2 and run to 3π/2.
+  let a = Math.atan2(dy, dx);
+  if (a < -Math.PI / 2) a += Math.PI * 2;
+  const s = g.list.find(s => a >= s.a0 && a < s.a1);
+  return s ? s.ext : null;
+}
+
+function pickExt(ext) {
+  extsSel = ext && ext !== extsSel ? ext : null;
+  const lg = $('extsLegend');
+  lg.classList.toggle('has-sel', !!extsSel);
+  EXTS_PLUS.forEach((e, i) => {
+    lg.children[i].classList.toggle('sel', e === extsSel);
+    lg.children[i].setAttribute('aria-pressed', String(e === extsSel));
+  });
+  redrawExts();
+}
+
+canvases.extsDonut.addEventListener('pointermove', ev => {
+  canvases.extsDonut.style.cursor = sliceAt(ev) ? 'pointer' : 'default';
+});
+canvases.extsDonut.addEventListener('click', ev => pickExt(sliceAt(ev)));
+EXTS_PLUS.forEach((e, i) => {
+  const k = $('extsLegend').children[i];
+  k.setAttribute('role', 'button');
+  k.setAttribute('tabindex', '0');
+  k.setAttribute('aria-pressed', 'false');
+  k.title = 'Click to pick out ' + extLabel(e);
+  k.addEventListener('click', () => pickExt(e));
+  k.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pickExt(e); }
+  });
+});
 
 let animating = false;
 function tick() {
