@@ -546,6 +546,25 @@
   </div>
 </section>
 
+<!-- Only kept for repos with test folders; the script removes it otherwise. -->
+<section class="story" data-chart="tests" data-chapter="Tests">
+  <div class="sticky">
+    <div class="head">
+      <div class="copy">
+        <div class="eyebrow">Chapter 6 · Tests</div>
+        <h2 id="headTests"></h2>
+        <p id="ledeTests"></p>
+      </div>
+      <div class="figure">
+        <div class="num"><span id="valTests">0%</span><span class="unit">of lines are tests</span></div>
+        <div class="when" id="dateTests"></div>
+      </div>
+    </div>
+    <div class="plot"><div class="main"><canvas id="testsChart"></canvas></div></div>
+    <div class="foot"><div class="legend" id="testsLegend"></div><div class="axis-toggle" role="group" aria-label="X axis"><button type="button" data-axis="commit">By commit</button><button type="button" data-axis="date">By date</button></div></div>
+  </div>
+</section>
+
 <section class="finale light" id="finale" data-chapter="Finale">
   <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
     <path class="axis" d="M6 4.5 V26 H27.5" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
@@ -600,6 +619,7 @@ const SIXTH   = '#64d2ff';
 const COLOR = {
   lines: PALETTE[0], files: PALETTE[0], contrib: PALETTE[2],
   added: PALETTE[0], removed: PALETTE[1],
+  testLines: PALETTE[0], testFiles: PALETTE[1],
 };
 
 // "other" band = everything outside the top file types, so the stack totals
@@ -934,6 +954,74 @@ function drawAnimatedLine(canvas, data, valueKey, color, progress, milestones, i
   return { edgeValue, edgeIdx: full };
 }
 
+/* ---------------- Test share chart ---------------- */
+
+/* Two percentage lines, share of lines and share of files in test folders,
+   drawn in together behind one playhead. The axis starts at 0% so a thin
+   test suite looks thin, and its top is fixed from the whole series so it
+   doesn't rescale as the lines grow. */
+const sharePct = (part, whole) => whole ? 100 * part / whole : 0;
+const TEST_LINE_SHARE = DATA.map(d => sharePct(d.test_lines || 0, d.lines));
+const TEST_FILE_SHARE = DATA.map(d => sharePct(d.test_files || 0, d.files));
+
+function drawAnimatedTestShare(canvas, data, progress) {
+  const { ctx, W, H } = setupCanvas(canvas);
+  const n = data.length;
+  if (n < 2) return null;
+
+  const peak = Math.max(...TEST_LINE_SHARE, ...TEST_FILE_SHARE);
+  const maxY = Math.min(100, niceCeil(Math.max(5, peak * 1.1)));
+  const step = niceStep(maxY / 5);
+  const ticks = [];
+  for (let v = 0; v <= maxY + 1e-9; v += step) ticks.push(v);
+  const pctFmt = v => (Math.round(v * 10) / 10) + '%';
+  const { PAD, CW, CH } = layout(ctx, W, H, ticks.map(pctFmt));
+  if (CW <= 0 || CH <= 0) return null;
+  const yp = v => PAD.top + CH - (v / maxY) * CH;
+  const base = PAD.top + CH;
+
+  drawYGrid(ctx, PAD, CW, ticks, yp, pctFmt);
+  const xAt = xAxis(ctx, data, PAD, CW, H);
+
+  const { full, frac } = progressIndex(n, progress);
+  const series = [[TEST_LINE_SHARE, COLOR.testLines], [TEST_FILE_SHARE, COLOR.testFiles]];
+  const edges = series.map(([values, color]) => {
+    const pts = [];
+    for (let i = 0; i <= full; i++) pts.push({ x: xAt(i), y: yp(values[i]) });
+    let v = values[full];
+    if (full < n - 1 && frac > 0) {
+      v = values[full] + (values[full+1] - values[full]) * frac;
+      pts.push({ x: xAt(full + frac), y: yp(v) });
+    }
+    const last = pts[pts.length - 1];
+    if (pts.length >= 2) {
+      smoothLine(ctx, pts);
+      ctx.lineTo(last.x, base);
+      ctx.lineTo(pts[0].x, base);
+      ctx.closePath();
+      const g = ctx.createLinearGradient(0, PAD.top, 0, base);
+      g.addColorStop(0, rgba(color, 0.24));
+      g.addColorStop(1, rgba(color, 0));
+      ctx.fillStyle = g;
+      ctx.fill();
+
+      smoothLine(ctx, pts);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.5;
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+    return { v, last, color };
+  });
+
+  // One playhead down from the higher of the two dots, then both dots.
+  const top = edges.reduce((a, b) => (b.last.y < a.last.y ? b : a));
+  playheadLine(ctx, top.last.x, top.last.y + 8, base, rgba(top.color, 0.55));
+  edges.forEach(e => playheadDot(ctx, e.last.x, e.last.y, e.color));
+
+  return { edgeIdx: full, lineShare: edges[0].v, fileShare: edges[1].v };
+}
+
 /* ---------------- Stacked chart ---------------- */
 
 function drawAnimatedStacked(canvas, data, exts, colors, progress) {
@@ -1248,6 +1336,17 @@ function drawAnimatedChurn(canvas, churn, progress) {
   if (S.busiest_day && S.busiest_day !== '—') l5 += ` ${S.busiest_day} is the busiest day.`;
   set('ledeContrib', l5.trim());
 
+  // 6 · Tests (the chapter is removed when there are none)
+  if (S.has_tests) {
+    const t1 = Math.round(S.test_line_pct || 0);
+    const t0 = Math.round(TEST_LINE_SHARE[0] || 0);
+    set('headTests', t1 === t0 ? `Tests hold steady at ${t1}%.` : `Tests make up ${t1}% of the code.`);
+    let l6 = `${fmtInt(S.test_lines_now)} lines across ${fmtInt(S.test_files_now)} ${S.test_files_now === 1 ? 'file' : 'files'} ` +
+      `live in test folders, ${Math.round(S.test_file_pct || 0)}% of all files.`;
+    if (t1 !== t0) l6 += ` At the start it was ${t0}%.`;
+    set('ledeTests', l6);
+  }
+
   // Finale
   set('finaleHead', `${agePhrase(S.age_days)}, one repository.`);
   if (first && last) set('finaleDates', first === last ? `, on ${fmtDate(first)}` : `, ${fmtDate(first)} to ${fmtDate(last)}`);
@@ -1277,7 +1376,12 @@ const sections = {
   exts:    document.querySelector('[data-chart="exts"]'),
   churn:   document.querySelector('[data-chart="churn"]'),
   contrib: document.querySelector('[data-chart="contrib"]'),
+  tests:   document.querySelector('[data-chart="tests"]'),
 };
+// No test folders (or they were excluded): drop the chapter before the
+// chapter list is built, rather than scroll the reader through a flat 0%.
+const HAS_TESTS = !!STATS.has_tests;
+if (!HAS_TESTS) { sections.tests.remove(); delete sections.tests; }
 const canvases = {
   lines:   $('linesChart'),
   files:   $('filesChart'),
@@ -1285,6 +1389,7 @@ const canvases = {
   extsDonut: $('extsDonut'),
   churn:   $('churnChart'),
   contrib: $('contribChart'),
+  tests:   $('testsChart'),
 };
 const readouts = {
   lines:   { date: $('dateLines'),   val: $('valLines'),   msg: $('msgLines') },
@@ -1292,6 +1397,7 @@ const readouts = {
   exts:    { date: $('dateExts'),    val: $('valExts'),    unit: $('unitExts') },
   churn:   { date: $('dateChurn'),   added: $('valAdded'), removed: $('valRemoved') },
   contrib: { date: $('dateContrib'), val: $('valContrib'), msg: $('msgContrib'), unit: $('unitContrib') },
+  tests:   { date: $('dateTests'),   val: $('valTests') },
 };
 $('valAdded').style.color = COLOR.added;
 $('valRemoved').style.color = COLOR.removed;
@@ -1326,6 +1432,7 @@ function legendItem(color, label) {
   return k;
 }
 $('churnLegend').append(legendItem(COLOR.added, 'Added'), legendItem(COLOR.removed, 'Removed'));
+if (HAS_TESTS) $('testsLegend').append(legendItem(COLOR.testLines, 'Lines'), legendItem(COLOR.testFiles, 'Files'));
 EXTS_PLUS.forEach((ext, i) => $('extsLegend').appendChild(legendItem(EXT_COLORS_PLUS[i], extLabel(ext))));
 
 function renderExtsReadout(edgeIdx, extInfo) {
@@ -1358,6 +1465,7 @@ const progressState = {
   exts:    { current: 0, target: 0 },
   churn:   { current: 0, target: 0 },
   contrib: { current: 0, target: 0 },
+  tests:   { current: 0, target: 0 },
 };
 let railCurrent = 0, railTarget = 0;
 
@@ -1370,6 +1478,7 @@ function readTargets() {
   progressState.exts.target    = sectionProgress(sections.exts);
   progressState.churn.target   = sectionProgress(sections.churn);
   progressState.contrib.target = sectionProgress(sections.contrib);
+  if (HAS_TESTS) progressState.tests.target = sectionProgress(sections.tests);
   const docH = document.documentElement.scrollHeight - window.innerHeight;
   railTarget = docH > 0 ? Math.max(0, Math.min(1, window.scrollY / docH)) : 0;
 }
@@ -1406,6 +1515,18 @@ function redraw() {
   res = drawAnimatedLine(canvases.contrib, DATA, 'authors', COLOR.contrib, progressState.contrib.current, null, true);
   if (res) updateLineReadout('contrib', res.edgeIdx, res.edgeValue, Math.round(res.edgeValue) === 1 ? 'contributor' : 'contributors');
 
+  if (HAS_TESTS) {
+    res = drawAnimatedTestShare(canvases.tests, DATA, progressState.tests.current);
+    const d = res && DATA[res.edgeIdx];
+    if (d) {
+      put(readouts.tests.date, dateAndCommit(d, res.edgeIdx));
+      put(readouts.tests.val, res.lineShare.toFixed(1) + '%');
+      const lg = $('testsLegend').children;
+      put(lg[0].querySelector('b'), res.lineShare.toFixed(1) + '%');
+      put(lg[1].querySelector('b'), res.fileShare.toFixed(1) + '%');
+    }
+  }
+
   $('progressFill').style.transform = `scaleX(${railCurrent})`;
 }
 
@@ -1417,6 +1538,7 @@ function tick() {
   moving = stepToward(progressState.exts)    || moving;
   moving = stepToward(progressState.churn)   || moving;
   moving = stepToward(progressState.contrib) || moving;
+  moving = stepToward(progressState.tests)   || moving;
   const railDiff = railTarget - railCurrent;
   if (Math.abs(railDiff) > SETTLE_EPS) { railCurrent += railDiff * SMOOTHING; moving = true; }
   else { railCurrent = railTarget; }

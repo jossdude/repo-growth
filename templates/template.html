@@ -284,6 +284,7 @@
       <a href="#overview">Overview</a>
       <a href="#activity">Activity</a>
       <a href="#people">People</a>
+      <a href="#tests" id="navTests" hidden>Tests</a>
       <a href="#file-types">File types</a>
     </nav>
     <span class="gen">Generated {{GENERATED}}</span>
@@ -367,6 +368,20 @@
   <article class="card">
     <div class="card-head"><div><h3>Contributors over time</h3><p class="take" id="takeContrib"></p></div></div>
     <canvas id="contribChart"></canvas>
+  </article>
+</section>
+
+<!-- Only shown for repos with test folders (STATS.has_tests). -->
+<section id="tests" class="sec" hidden>
+  <p class="eyebrow">Tests</p>
+  <h2>How much of it is tests</h2>
+  <article class="card">
+    <div class="card-head"><div><h3>Test code share over time</h3><p class="take" id="takeTests"></p></div></div>
+    <canvas id="testShareChart"></canvas>
+    <div class="legend">
+      <span class="legend-item"><i class="legend-dot" style="background:var(--c1)"></i>% of lines in test folders</span>
+      <span class="legend-item"><i class="legend-dot" style="background:var(--c2)"></i>% of files in test folders</span>
+    </div>
   </article>
 </section>
 
@@ -527,6 +542,7 @@ sg.innerHTML = [
   [esc(STATS.dominant_ext) + ' · ' + STATS.dominant_ext_pct + '%', 'Dominant type', 'share of codebase'],
   [ageStr,                                               'Repo age',           STATS.first_date + ' → ' + STATS.last_date],
   ['+' + fmt(STATS.growth_per_day) + '/day',             'Avg growth',         'net lines per day'],
+  ...(STATS.has_tests ? [[STATS.test_line_pct + '%',   'Test share',         fmt(STATS.test_lines_now) + ' lines · ' + STATS.test_file_pct + '% of files']] : []),
   [STATS.survival_rate + '%',                            'Code survival',      fmt(STATS.total_added) + ' lines written'],
   [fmt(STATS.total_commits),                             'Total commits',      ''],
   [fmt(STATS.author_count),                              'Contributors',       'top ' + STATS.top_author_pct + '% · ' + esc(STATS.top_author)],
@@ -591,6 +607,14 @@ function takeaways() {
   setText('takeContrib', people <= 1
     ? `${STATS.top_author || 'One person'} wrote every commit`
     : `${fmt(people)} people have contributed; ${STATS.top_author} made ${Math.round(STATS.top_author_pct || 0)}% of commits`);
+
+  if (STATS.has_tests) {
+    const t0 = sharePct(first.test_lines || 0, first.lines), t1 = STATS.test_line_pct || 0;
+    const r1 = Math.round(t1), r0 = Math.round(t0);
+    setText('takeTests', r1 === r0
+      ? `Tests have held at about ${r1}% of the code`
+      : `Tests are ${r1}% of the code now, ${r1 > r0 ? 'up' : 'down'} from ${r0}%`);
+  }
 
   setText('takeExt', EXTS.length && STATS.dominant_ext
     ? `${STATS.dominant_ext} makes up ${Math.round(STATS.dominant_ext_pct || 0)}% of the code`
@@ -754,6 +778,58 @@ function drawLineChart(canvas, values, color, dataRef, labelFn, H, byDate) {
     let cl = null, md = Infinity;
     canvas._pts.forEach(p => { const d = Math.abs(p.x-mx); if(d<md){md=d;cl=p;} });
     if (cl && md < 50) showTip(e, labelFn(cl)); else hideTip();
+  };
+  canvas.onmouseleave = hideTip;
+}
+
+/* Test share: two percentage series on one axis, so lines and files can be
+   compared directly. Unlike drawLineChart the axis always starts at 0%, so a
+   thin test suite looks thin. */
+const sharePct = (part, whole) => whole ? 100 * part / whole : 0;
+function drawTestShareChart(canvas, data) {
+  const W = contentWidth(canvas.parentElement);
+  const H = chartH(W, 260);
+  const ctx = setupCanvas(canvas, W, H);
+  const n = data.length;
+  if (n < 2) return;
+
+  const lineShare = data.map(d => sharePct(d.test_lines || 0, d.lines));
+  const fileShare = data.map(d => sharePct(d.test_files || 0, d.files));
+  const peak = Math.max(...lineShare, ...fileShare);
+  // Round the top up to a tidy multiple of 10 (or 5 for small shares).
+  const unit = peak > 20 ? 10 : 5;
+  const maxY = Math.min(100, Math.max(unit, Math.ceil(peak * 1.1 / unit) * unit));
+  const pctFmt = v => (Math.round(v * 10) / 10) + '%';
+
+  const PAD = {top:12, right:24, bottom:36, left:yGutter(ctx, 0, maxY, 4, pctFmt)};
+  const CW = W - PAD.left - PAD.right, CH = H - PAD.top - PAD.bottom;
+  const xp = i => PAD.left + (i / (n-1)) * CW;
+  const yp = v => PAD.top + CH - (v / maxY) * CH;
+
+  drawGrid(ctx, PAD, CW, CH, 0, maxY, 4, pctFmt);
+  drawXLabels(ctx, n, H, PAD, CW, i => monthTick(data[i].date));
+
+  [[lineShare, T.pal[0]], [fileShare, T.pal[1]]].forEach(([vals, color]) => {
+    const pts = vals.map((v,i) => ({x:xp(i), y:yp(v)}));
+    smoothLine(ctx, pts);
+    ctx.lineTo(xp(n-1), PAD.top+CH); ctx.lineTo(xp(0), PAD.top+CH); ctx.closePath();
+    const g = ctx.createLinearGradient(0,PAD.top,0,PAD.top+CH);
+    g.addColorStop(0, rgba(color, 0.14)); g.addColorStop(1, rgba(color, 0));
+    ctx.fillStyle = g; ctx.fill();
+    smoothLine(ctx, pts);
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
+  });
+
+  canvas.onmousemove = e => {
+    const mx = e.clientX - canvas.getBoundingClientRect().left;
+    const i = Math.round((mx - PAD.left) / CW * (n-1));
+    if (i < 0 || i >= n) { hideTip(); return; }
+    const d = data[i];
+    showTip(e, `<div class="t-date">${d.date}</div>`
+      + `<div class="t-main">${lineShare[i].toFixed(1)}% of lines</div>`
+      + `<div class="t-row"><i class="legend-dot" style="background:${T.pal[0]}"></i>${fmt(d.test_lines)} of ${fmt(d.lines)} lines</div>`
+      + `<div class="t-row"><i class="legend-dot" style="background:${T.pal[1]}"></i>${fileShare[i].toFixed(1)}% of files · ${fmt(d.test_files)} of ${fmt(d.files)}</div>`
+      + `<div class="t-hash">${esc(d.hash)}</div><div class="t-sub">${esc(d.message)}</div>`);
   };
   canvas.onmouseleave = hideTip;
 }
@@ -1092,6 +1168,7 @@ function drawAll() {
   drawBarChart(document.getElementById('freqChart'), Object.keys(FREQ), Object.values(FREQ), c);
   drawChurnChart(document.getElementById('churnChart'), CHURN);
   drawLineChart(document.getElementById('contribChart'), DATA.map(d=>d.authors||0), c, DATA, commitTip(v => `${v.toLocaleString()} contributor${v===1?'':'s'}`), 260, true);
+  if (STATS.has_tests) drawTestShareChart(document.getElementById('testShareChart'), DATA);
   drawBarChart(document.getElementById('dowChart'), ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'], STATS.dow_hist || [], c);
   drawBarChart(document.getElementById('hourChart'), Array.from({length:24}, (_,h)=>String(h).padStart(2,'0')), STATS.hour_hist || [], c);
   // Palette slots 0-4 then teal for a sixth type; "other" is added inside.
@@ -1105,6 +1182,11 @@ document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click'
   drawLines();
 }));
 
+// Unhide before the first draw: a hidden card has no width to size against.
+if (STATS.has_tests) {
+  document.getElementById('tests').hidden = false;
+  document.getElementById('navTests').hidden = false;
+}
 takeaways();
 drawAll();
 // rAF-coalesced: a drag-resize fires dozens of events per frame.
