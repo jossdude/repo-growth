@@ -49,6 +49,12 @@ DOW_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday",
 # Hours considered "after hours" for the night-owl index.
 NIGHT_HOURS = (22, 23, 0, 1, 2, 3, 4, 5)
 
+# Folder names that mark test code, matched case-insensitively at any depth.
+# A file counts as test code when any folder above it has one of these names,
+# so tests/unit/FooTest.php and src/mod/__tests__/foo.js both count, while a
+# file merely named tests.py at the root does not.
+TEST_DIR_NAMES = frozenset({"test", "tests", "__tests__", "spec", "specs"})
+
 
 class AnalysisCancelled(Exception):
     """Raised when analyse_repo's cancel_event is set mid-run."""
@@ -193,22 +199,41 @@ def _blob_lines(blob, cache):
     return lines
 
 
-def count_lines_and_files(commit, cache=None, on_error=None, exclude_dirs=()):
+def is_test_path(path):
+    """True when any folder in a '/'-separated git path is a test folder."""
+    return any(part.lower() in TEST_DIR_NAMES for part in path.split("/")[:-1])
+
+
+def count_lines_and_files(commit, cache=None, on_error=None, exclude_dirs=(),
+                          test_totals=None):
+    """(lines, files, ext_lines) for a commit's tree.
+
+    Pass a dict as `test_totals` to also get the share living in test folders
+    (see TEST_DIR_NAMES): its "lines" and "files" keys are set to those counts.
+    They're a subset of the totals, not extra to them.
+    """
     if cache is None:
         cache = {}
     total_lines = 0
     total_files = 0
+    test_lines = 0
+    test_files = 0
     ext_lines = defaultdict(int)
     try:
         for blob in commit.tree.traverse():
             if blob.type == "blob":
                 if _is_excluded(blob.path, exclude_dirs):
                     continue
+                is_test = test_totals is not None and is_test_path(blob.path)
                 total_files += 1
+                if is_test:
+                    test_files += 1
                 lines = _blob_lines(blob, cache)
                 if lines is None:
                     continue
                 total_lines += lines
+                if is_test:
+                    test_lines += lines
                 ext = os.path.splitext(blob.name)[1].lower()
                 if ext in COMMON_EXTENSIONS:
                     ext_lines[ext] += lines
@@ -221,6 +246,9 @@ def count_lines_and_files(commit, cache=None, on_error=None, exclude_dirs=()):
                          "line/file counts for this point may be low")
             except Exception:
                 pass
+    if test_totals is not None:
+        test_totals["lines"] = test_lines
+        test_totals["files"] = test_files
     return total_lines, total_files, dict(ext_lines)
 
 
@@ -739,9 +767,10 @@ def _analyse(repo, repo_path, progress, target_points, progress_pct,
         _check_cancel()
         date_str = datetime.fromtimestamp(commit.committed_date).strftime("%Y-%m-%d")
         heartbeat.note(f"commit {commit.hexsha[:7]} ({date_str})")
+        tests = {}
         lines, files, ext_lines = count_lines_and_files(
             commit, cache, on_error=lambda msg: progress(f"  warning: {msg}"),
-            exclude_dirs=exclude_dirs)
+            exclude_dirs=exclude_dirs, test_totals=tests)
         avg_file_size = round(lines / files, 1) if files > 0 else 0
         msg = commit.message.split("\n")[0][:60]
 
@@ -751,6 +780,8 @@ def _analyse(repo, repo_path, progress, target_points, progress_pct,
             "files": files,
             "avg_file_size": avg_file_size,
             "ext_lines": ext_lines,
+            "test_lines": tests.get("lines", 0),
+            "test_files": tests.get("files", 0),
             "authors": authors_at_sample[idx] if idx < len(authors_at_sample) else 0,
             "hash": commit.hexsha[:7],
             "message": msg,
@@ -833,6 +864,15 @@ def _analyse(repo, repo_path, progress, target_points, progress_pct,
         dominant_ext = max(final_exts, key=lambda e: final_exts[e])
         dominant_ext_pct = round(100 * final_exts[dominant_ext] / lines_now, 1)
 
+    # Test code as a share of the whole. has_tests gates the dashboard's test
+    # chart: a repo with no test folders (or one excluded) has nothing to plot.
+    has_tests = any(d["test_files"] for d in data_points)
+    test_lines_now = last.get("test_lines", 0)
+    test_files_now = last.get("test_files", 0)
+    test_line_pct = round(100 * test_lines_now / lines_now, 1) if lines_now else 0
+    files_now = last.get("files", 0)
+    test_file_pct = round(100 * test_files_now / files_now, 1) if files_now else 0
+
     # Contributors.
     author_count = len(author_counts)
     top_author, top_author_commits = (author_counts.most_common(1)[0]
@@ -895,6 +935,11 @@ def _analyse(repo, repo_path, progress, target_points, progress_pct,
             "longest_gap_weeks":    longest_gap_weeks,
             "largest_file":     largest_file,
             "median_file_size": median_file_size,
+            "has_tests":        has_tests,
+            "test_lines_now":   test_lines_now,
+            "test_files_now":   test_files_now,
+            "test_line_pct":    test_line_pct,
+            "test_file_pct":    test_file_pct,
         }
     }
 

@@ -235,3 +235,32 @@ def test_cli_rejects_no_outputs(sample_repo):
     with pytest.raises(SystemExit):
         main_module.run_cli([_repo_path(sample_repo),
                              "--no-static", "--no-animated"])
+
+
+def test_is_test_path_matches_folders_not_files():
+    assert repo_growth.is_test_path("tests/unit/Core/CustomerOrdersTest.php")
+    assert repo_growth.is_test_path("src/mod/__tests__/foo.js")
+    assert repo_growth.is_test_path("Spec/models/user_spec.rb")
+    assert not repo_growth.is_test_path("tests.py")
+    assert not repo_growth.is_test_path("src/testing/helpers.py")
+
+
+def test_test_share_counts_test_folders(excludable_repo):
+    analysis = analyse_repo(_repo_path(excludable_repo), progress=lambda m: None)
+    last = analysis["data"][-1]
+    # tests/test_app.py (100) + src/mod/tests/test_mod.py (50); tests.py is not.
+    assert last["test_lines"] == 150
+    assert last["test_files"] == 2
+    stats = analysis["stats"]
+    assert stats["has_tests"] is True
+    assert stats["test_line_pct"] == round(100 * 150 / 167, 1)
+    assert stats["test_file_pct"] == 50.0
+    # The first commit predates any tests.
+    assert analysis["data"][0]["test_lines"] == 0
+
+
+def test_test_share_empty_when_tests_excluded(excludable_repo):
+    analysis = analyse_repo(_repo_path(excludable_repo), progress=lambda m: None,
+                            exclude_dirs="tests")
+    assert analysis["stats"]["has_tests"] is False
+    assert analysis["stats"]["test_line_pct"] == 0

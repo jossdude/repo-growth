@@ -445,6 +445,28 @@
   </div>
 </section>
 
+<!-- Only kept for repos with test folders; the script removes it otherwise. -->
+<section class="story" data-chart="tests">
+  <div class="sticky">
+    <div class="chart-head">
+      <div class="chart-title">
+        <small>Chapter 6<span class="axis-toggle" role="group" aria-label="x-axis"><button type="button" data-axis="commit">by commit</button><button type="button" data-axis="date">by date</button></span></small>
+        Test Code Share
+      </div>
+      <div class="readout">
+        <div class="readout-date" id="dateTests">—</div>
+        <div class="readout-value" id="valTests">—</div>
+      </div>
+    </div>
+    <div class="canvas-frame"><canvas id="testsChart"></canvas></div>
+    <div class="legend">
+      <div class="legend-item"><div class="legend-dot" style="background:#00e5a0"></div>% of lines in test folders</div>
+      <div class="legend-item"><div class="legend-dot" style="background:#0090ff"></div>% of files in test folders</div>
+    </div>
+    <div class="commit-msg" id="msgTests"><span class="hash"></span><span class="text"></span></div>
+  </div>
+</section>
+
 <button class="play-btn" id="playBtn"><span class="icon">▶</span><span class="label">play</span></button>
 
 <div class="progress-rail"><div class="progress-fill" id="progressFill"></div></div>
@@ -670,6 +692,75 @@ function drawAnimatedLine(canvas, data, valueKey, color, progress, milestones) {
   }
 
   return { edgeValue, edgeIdx };
+}
+
+/* ---------------- Test share chart ---------------- */
+
+/* Two percentage lines (share of lines, share of files living in test
+   folders) drawn in together. The axis starts at 0% so a thin test suite
+   looks thin, and its top is fixed from the whole series so it doesn't
+   rescale as the lines grow. */
+const sharePct = (part, whole) => whole ? 100 * part / whole : 0;
+const TEST_LINE_SHARE = DATA.map(d => sharePct(d.test_lines || 0, d.lines));
+const TEST_FILE_SHARE = DATA.map(d => sharePct(d.test_files || 0, d.files));
+
+function drawAnimatedTestShare(canvas, data, progress) {
+  const { ctx, W, H } = setupCanvas(canvas);
+  const PAD = { top: 16, right: 16, bottom: 36, left: 84 };
+  const CW = W - PAD.left - PAD.right;
+  const CH = H - PAD.top - PAD.bottom;
+  if (CW <= 0 || CH <= 0) return null;
+  const n = data.length;
+  if (n < 2) return null;
+
+  const peak = Math.max(...TEST_LINE_SHARE, ...TEST_FILE_SHARE);
+  const unit = peak > 20 ? 10 : 5;
+  const maxY = Math.min(100, Math.max(unit, Math.ceil(peak * 1.1 / unit) * unit));
+  const yp = v => PAD.top + CH - (v / maxY) * CH;
+
+  drawGrid(ctx, PAD, CW, CH, 0, maxY, 4, v => (Math.round(v * 10) / 10) + '%');
+  const xAt = xAxis(ctx, data, PAD, CW, H);
+
+  const { full, frac } = progressIndex(n, progress);
+  const edge = [];
+  [[TEST_LINE_SHARE, '#00e5a0'], [TEST_FILE_SHARE, '#0090ff']].forEach(([values, color]) => {
+    const pts = [];
+    for (let i = 0; i <= full; i++) pts.push({ x: xAt(i), y: yp(values[i]) });
+    let v = values[full];
+    if (full < n - 1 && frac > 0) {
+      v = values[full] + (values[full+1] - values[full]) * frac;
+      pts.push({ x: xAt(full + frac), y: yp(v) });
+    }
+    edge.push(v);
+    if (pts.length < 2) return;
+
+    smoothLine(ctx, pts);
+    ctx.lineTo(pts[pts.length-1].x, PAD.top + CH);
+    ctx.lineTo(pts[0].x, PAD.top + CH);
+    ctx.closePath();
+    const g = ctx.createLinearGradient(0, PAD.top, 0, PAD.top + CH);
+    g.addColorStop(0, color + '30');
+    g.addColorStop(1, color + '00');
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    smoothLine(ctx, pts);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.5;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    const last = pts[pts.length-1];
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(last.x, last.y, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  });
+
+  return { edgeIdx: full, lineShare: edge[0], fileShare: edge[1] };
 }
 
 /* ---------------- Stacked chart ---------------- */
@@ -950,7 +1041,12 @@ const sections = {
   exts:    document.querySelector('[data-chart="exts"]'),
   churn:   document.querySelector('[data-chart="churn"]'),
   contrib: document.querySelector('[data-chart="contrib"]'),
+  tests:   document.querySelector('[data-chart="tests"]'),
 };
+// No test folders (or they were excluded): drop the chapter rather than
+// scroll the reader through a flat line at 0%.
+const HAS_TESTS = !!STATS.has_tests;
+if (!HAS_TESTS) { sections.tests.remove(); delete sections.tests; }
 const canvases = {
   lines:   document.getElementById('linesChart'),
   files:   document.getElementById('filesChart'),
@@ -958,6 +1054,7 @@ const canvases = {
   extsDonut: document.getElementById('extsDonut'),
   churn:   document.getElementById('churnChart'),
   contrib: document.getElementById('contribChart'),
+  tests:   document.getElementById('testsChart'),
 };
 const readouts = {
   lines:   { date: document.getElementById('dateLines'),   val: document.getElementById('valLines'),   msg: document.getElementById('msgLines') },
@@ -965,6 +1062,7 @@ const readouts = {
   exts:    { date: document.getElementById('dateExts'),    val: document.getElementById('valExts') },
   churn:   { date: document.getElementById('dateChurn'),   val: document.getElementById('valChurn') },
   contrib: { date: document.getElementById('dateContrib'), val: document.getElementById('valContrib'), msg: document.getElementById('msgContrib') },
+  tests:   { date: document.getElementById('dateTests'),   val: document.getElementById('valTests'),   msg: document.getElementById('msgTests') },
 };
 
 /* The commit number is what tells same-day commits apart in the readout. */
@@ -1013,6 +1111,7 @@ const progressState = {
   exts:    { current: 0, target: 0 },
   churn:   { current: 0, target: 0 },
   contrib: { current: 0, target: 0 },
+  tests:   { current: 0, target: 0 },
 };
 let railCurrent = 0, railTarget = 0;
 
@@ -1025,6 +1124,7 @@ function readTargets() {
   progressState.exts.target    = sectionProgress(sections.exts);
   progressState.churn.target   = sectionProgress(sections.churn);
   progressState.contrib.target = sectionProgress(sections.contrib);
+  if (HAS_TESTS) progressState.tests.target = sectionProgress(sections.tests);
   const docH = document.documentElement.scrollHeight - window.innerHeight;
   railTarget = docH > 0 ? Math.max(0, Math.min(1, window.scrollY / docH)) : 0;
 }
@@ -1065,6 +1165,20 @@ function redraw() {
   res = drawAnimatedLine(canvases.contrib, DATA, 'authors', '#c77dff', progressState.contrib.current);
   if (res) updateLineReadout('contrib', res.edgeIdx, res.edgeValue, Math.round(res.edgeValue) === 1 ? 'contributor' : 'contributors');
 
+  if (HAS_TESTS) {
+    res = drawAnimatedTestShare(canvases.tests, DATA, progressState.tests.current);
+    const d = res && DATA[res.edgeIdx];
+    if (d) {
+      const r = readouts.tests;
+      r.date.textContent = dateAndCommit(d, res.edgeIdx);
+      r.val.innerHTML =
+        `<span style="color:#00e5a0">${res.lineShare.toFixed(1)}%</span> lines · ` +
+        `<span style="color:#0090ff">${res.fileShare.toFixed(1)}%</span> files`;
+      r.msg.querySelector('.hash').textContent = d.hash || '';
+      r.msg.querySelector('.text').textContent = d.message || '';
+    }
+  }
+
   document.getElementById('progressFill').style.height = (railCurrent * 100) + '%';
 }
 
@@ -1076,6 +1190,7 @@ function tick() {
   moving = stepToward(progressState.exts)    || moving;
   moving = stepToward(progressState.churn)   || moving;
   moving = stepToward(progressState.contrib) || moving;
+  moving = stepToward(progressState.tests)   || moving;
   const railDiff = railTarget - railCurrent;
   if (Math.abs(railDiff) > SETTLE_EPS) { railCurrent += railDiff * SMOOTHING; moving = true; }
   else { railCurrent = railTarget; }
@@ -1139,6 +1254,7 @@ const fmtInt = n => Math.round(n).toLocaleString();
     [STATS.total_commits,          v => fmtInt(v),                            'Total commits',        ''],
     [STATS.author_count,           v => fmtInt(v),                            'Contributors',         ''],
     [STATS.survival_rate,          v => v.toFixed(0) + '%',                   'Code survival',        ''],
+    ...(STATS.has_tests ? [[STATS.test_line_pct, v => v.toFixed(0) + '%',     'Test share (lines)',   '']] : []),
     [STATS.active_weeks,           v => fmtInt(v) + ' wks',                   'Active weeks',         ''],
     [STATS.biggest_addition.delta, v => '+' + fmtInt(v),                      'Biggest addition',     ''],
     [STATS.biggest_removal.delta,  v => '−' + fmtInt(v),                      'Biggest cleanup',      'neg'],
