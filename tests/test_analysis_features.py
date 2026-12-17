@@ -281,3 +281,37 @@ def test_authors_are_listed_with_commits_and_first_commit(tmp_path):
     assert authors[0]["first_commit"] == 2
     assert authors[1]["first_commit"] == 1
     assert authors[0]["pct"] == round(100 * 2 / 3, 1)
+
+
+def test_mailmap_merges_one_person_committing_under_two_names(tmp_path):
+    repo = _init_repo(tmp_path, "main")
+    with repo.config_writer() as cw:
+        cw.set_value("user", "name", "jossdude")
+        cw.set_value("user", "email", "old@example.com")
+    _commit_file(repo, "a.py", "line\n", "first")
+    _commit_file(repo, "b.py", "line\n", "second")
+    with repo.config_writer() as cw:
+        cw.set_value("user", "name", "Joss Redfern")
+        cw.set_value("user", "email", "new@example.com")
+    _commit_file(repo, "c.py", "line\n", "third")
+
+    before = analyse_repo(_repo_path(repo), progress=lambda m: None)
+    assert before["stats"]["author_count"] == 2
+
+    _commit_file(repo, ".mailmap",
+                 "Joss Redfern <new@example.com> jossdude <old@example.com>\n",
+                 "add mailmap")
+    after = analyse_repo(_repo_path(repo), progress=lambda m: None)
+    repo.close()
+    stats = after["stats"]
+    assert stats["author_count"] == 1
+    assert stats["top_author"] == "Joss Redfern"
+    assert stats["top_author_pct"] == 100.0
+    assert [(a["name"], a["commits"], a["first_commit"]) for a in stats["authors"]] == [
+        ("Joss Redfern", 4, 1)]
+    assert {d["authors"] for d in after["data"]} == {1}
+
+
+def test_no_mailmap_keeps_names_as_committed(sample_repo):
+    names = repo_growth.mailmapped_authors(sample_repo, "main")
+    assert names and set(names.values()) == {"Test User"}
