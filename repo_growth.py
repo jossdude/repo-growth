@@ -55,6 +55,9 @@ NIGHT_HOURS = (22, 23, 0, 1, 2, 3, 4, 5)
 # A file counts as test code when any folder above it has one of these names,
 # so tests/unit/FooTest.php and src/mod/__tests__/foo.js both count, while a
 # file merely named tests.py at the root does not.
+# The most contributors named in a report (the count is always exact).
+MAX_LISTED_AUTHORS = 200
+
 TEST_DIR_NAMES = frozenset({"test", "tests", "__tests__", "spec", "specs"})
 
 
@@ -744,10 +747,15 @@ def _analyse(repo, repo_path, progress, target_points, progress_pct,
     # One pass over the full history for author / day / hour distributions —
     # cheap (no tree walk) and gives stats the sampled series can't.
     author_counts = Counter()
+    author_first = {}  # name -> (1-based commit number, date) of their first commit
     dow_hist = [0] * 7
     hour_hist = [0] * 24
-    for c in all_commits:  # oldest first
-        author_counts[_author_name(c)] += 1
+    for pos, c in enumerate(all_commits, 1):  # oldest first
+        name = _author_name(c)
+        author_counts[name] += 1
+        if name not in author_first:
+            author_first[name] = (
+                pos, datetime.fromtimestamp(c.committed_date).strftime("%Y-%m-%d"))
         dt = datetime.fromtimestamp(c.committed_date)
         dow_hist[dt.weekday()] += 1
         hour_hist[dt.hour] += 1
@@ -884,6 +892,15 @@ def _analyse(repo, repo_path, progress, target_points, progress_pct,
     top_author, top_author_commits = (author_counts.most_common(1)[0]
                                       if author_counts else ("—", 0))
     top_author_pct = round(100 * top_author_commits / total, 1) if total else 0
+    # Who they are, most commits first. Names only (no emails), capped so a
+    # repo with thousands of drive-by contributors doesn't bloat the page;
+    # author_count still gives the true total.
+    authors = [
+        {"name": name, "commits": n,
+         "pct": round(100 * n / total, 1) if total else 0,
+         "first_commit": author_first[name][0], "first_date": author_first[name][1]}
+        for name, n in sorted(author_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    ][:MAX_LISTED_AUTHORS]
 
     # When the work happens.
     busiest_day = DOW_NAMES[dow_hist.index(max(dow_hist))] if total else "—"
@@ -932,6 +949,7 @@ def _analyse(repo, repo_path, progress, target_points, progress_pct,
             "top_author":       top_author,
             "top_author_pct":   top_author_pct,
             "top_author_commits": top_author_commits,
+            "authors":          authors,
             "busiest_day":      busiest_day,
             "weekend_pct":      weekend_pct,
             "night_owl_pct":    night_owl_pct,

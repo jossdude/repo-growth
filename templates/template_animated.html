@@ -341,6 +341,19 @@
   .chart-tip .tip-row.sel b { color: var(--text); }
   .chart-tip .tip-total { border-top: 1px solid rgba(127,127,127,.25); margin-top: 6px; padding-top: 6px; color: var(--text-2); }
 
+  /* Contributors chapter: who they are, most commits first. */
+  .people { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 14px; max-width: 640px; }
+  .people .person {
+    display: inline-flex; align-items: baseline; gap: 6px;
+    background: rgba(255,255,255,.07); border-radius: 999px; padding: 4px 11px;
+    font-size: 13px; color: var(--text);
+  }
+  .people .person b { font-weight: 400; color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .people .more { font-size: 13px; color: var(--text-3); align-self: center; }
+  .chart-tip .tip-foot { margin-top: 6px; color: var(--text-3); font-size: 11px; white-space: normal; max-width: 260px; word-break: break-word; }
+  .chart-tip .tip-foot .hash { font-family: var(--mono); color: var(--text-2); margin-right: 6px; }
+  .chart-tip .tip-sub { margin-top: 6px; color: var(--text-3); font-size: 11px; }
+
   /* ---------- Finale ---------- */
   .finale {
     min-height: 100vh;
@@ -491,7 +504,7 @@
         <div class="when" id="dateLines"></div>
       </div>
     </div>
-    <div class="plot"><div class="main"><canvas id="linesChart"></canvas></div></div>
+    <div class="plot"><div class="main"><canvas id="linesChart"></canvas><div class="chart-tip" id="linesTip" hidden></div></div></div>
     <div class="foot"><div class="commit" id="msgLines"><span class="hash"></span><span class="text"></span></div><div class="axis-toggle" role="group" aria-label="X axis"><button type="button" data-axis="commit">By commit</button><button type="button" data-axis="date">By date</button></div></div>
   </div>
 </section>
@@ -509,7 +522,7 @@
         <div class="when" id="dateFiles"></div>
       </div>
     </div>
-    <div class="plot"><div class="main"><canvas id="filesChart"></canvas></div></div>
+    <div class="plot"><div class="main"><canvas id="filesChart"></canvas><div class="chart-tip" id="filesTip" hidden></div></div></div>
     <div class="foot"><div class="commit" id="msgFiles"><span class="hash"></span><span class="text"></span></div><div class="axis-toggle" role="group" aria-label="X axis"><button type="button" data-axis="commit">By commit</button><button type="button" data-axis="date">By date</button></div></div>
   </div>
 </section>
@@ -548,7 +561,7 @@
         <div class="when" id="dateChurn"></div>
       </div>
     </div>
-    <div class="plot"><div class="main"><canvas id="churnChart"></canvas></div></div>
+    <div class="plot"><div class="main"><canvas id="churnChart"></canvas><div class="chart-tip" id="churnTip" hidden></div></div></div>
     <div class="foot">
       <div class="legend" id="churnLegend"></div>
     </div>
@@ -562,13 +575,14 @@
         <div class="eyebrow">Chapter 5 · Contributors</div>
         <h2 id="headContrib"></h2>
         <p id="ledeContrib"></p>
+        <div class="people" id="peopleContrib"></div>
       </div>
       <div class="figure">
         <div class="num"><span id="valContrib">0</span><span class="unit" id="unitContrib">contributors</span></div>
         <div class="when" id="dateContrib"></div>
       </div>
     </div>
-    <div class="plot"><div class="main"><canvas id="contribChart"></canvas></div></div>
+    <div class="plot"><div class="main"><canvas id="contribChart"></canvas><div class="chart-tip" id="contribTip" hidden></div></div></div>
     <div class="foot"><div class="commit" id="msgContrib"><span class="hash"></span><span class="text"></span></div><div class="axis-toggle" role="group" aria-label="X axis"><button type="button" data-axis="commit">By commit</button><button type="button" data-axis="date">By date</button></div></div>
   </div>
 </section>
@@ -583,11 +597,11 @@
         <p id="ledeTests"></p>
       </div>
       <div class="figure">
-        <div class="num"><span id="valTests">0%</span><span class="unit">of lines are tests</span></div>
+        <div class="num"><span id="valTests">0%</span><span class="unit">of the code is tests</span></div>
         <div class="when" id="dateTests"></div>
       </div>
     </div>
-    <div class="plot"><div class="main"><canvas id="testsChart"></canvas></div></div>
+    <div class="plot"><div class="main"><canvas id="testsChart"></canvas><div class="chart-tip" id="testsTip" hidden></div></div></div>
     <div class="foot"><div class="legend" id="testsLegend"></div><div class="axis-toggle" role="group" aria-label="X axis"><button type="button" data-axis="commit">By commit</button><button type="button" data-axis="date">By date</button></div></div>
   </div>
 </section>
@@ -646,7 +660,9 @@ const SIXTH   = '#64d2ff';
 const COLOR = {
   lines: PALETTE[0], files: PALETTE[0], contrib: PALETTE[2],
   added: PALETTE[0], removed: PALETTE[1],
-  testLines: PALETTE[0], testFiles: PALETTE[1],
+  // Tests chapter: all code vs the part of it that's tests. Green, not the
+  // blue/orange pair, so "tests" never reads as "lines added / removed".
+  allLines: PALETTE[0], testLines: PALETTE[3],
 };
 
 // "other" band = everything outside the top file types, so the stack totals
@@ -978,41 +994,41 @@ function drawAnimatedLine(canvas, data, valueKey, color, progress, milestones, i
   playheadLine(ctx, last.x, last.y + 8, base, rgba(color, 0.55));
   playheadDot(ctx, last.x, last.y, color);
 
-  return { edgeValue, edgeIdx: full };
+  return { edgeValue, edgeIdx: full, xAt, top: PAD.top, base,
+           points: i => [{ y: yp(values[i]), color }] };
 }
 
-/* ---------------- Test share chart ---------------- */
+/* ---------------- Tests chart ---------------- */
 
-/* Two percentage lines, share of lines and share of files in test folders,
-   drawn in together behind one playhead. The axis starts at 0% so a thin
-   test suite looks thin, and its top is fixed from the whole series so it
-   doesn't rescale as the lines grow. */
+/* Two line counts on one axis from zero: every line of code, and the lines
+   in test folders. The test area sits inside the total, so the share is the
+   fraction of the height it fills, and the gap between the lines is the
+   rest of the code. Axis extents come from the whole series, so nothing
+   rescales as the lines draw in. */
 const sharePct = (part, whole) => whole ? 100 * part / whole : 0;
 const TEST_LINE_SHARE = DATA.map(d => sharePct(d.test_lines || 0, d.lines));
-const TEST_FILE_SHARE = DATA.map(d => sharePct(d.test_files || 0, d.files));
 
-function drawAnimatedTestShare(canvas, data, progress) {
+function drawAnimatedTests(canvas, data, progress) {
   const { ctx, W, H } = setupCanvas(canvas);
   const n = data.length;
   if (n < 2) return null;
 
-  const peak = Math.max(...TEST_LINE_SHARE, ...TEST_FILE_SHARE);
-  const maxY = Math.min(100, niceCeil(Math.max(5, peak * 1.1)));
+  const total = data.map(d => d.lines || 0);
+  const tests = data.map(d => d.test_lines || 0);
+  const maxY = niceCeil(Math.max(1, ...total) * 1.05);
   const step = niceStep(maxY / 5);
   const ticks = [];
   for (let v = 0; v <= maxY + 1e-9; v += step) ticks.push(v);
-  const pctFmt = v => (Math.round(v * 10) / 10) + '%';
-  const { PAD, CW, CH } = layout(ctx, W, H, ticks.map(pctFmt));
+  const { PAD, CW, CH } = layout(ctx, W, H, ticks.map(compact));
   if (CW <= 0 || CH <= 0) return null;
   const yp = v => PAD.top + CH - (v / maxY) * CH;
   const base = PAD.top + CH;
 
-  drawYGrid(ctx, PAD, CW, ticks, yp, pctFmt);
+  drawYGrid(ctx, PAD, CW, ticks, yp, compact);
   const xAt = xAxis(ctx, data, PAD, CW, H);
 
   const { full, frac } = progressIndex(n, progress);
-  const series = [[TEST_LINE_SHARE, COLOR.testLines], [TEST_FILE_SHARE, COLOR.testFiles]];
-  const edges = series.map(([values, color]) => {
+  const slice = values => {
     const pts = [];
     for (let i = 0; i <= full; i++) pts.push({ x: xAt(i), y: yp(values[i]) });
     let v = values[full];
@@ -1020,33 +1036,42 @@ function drawAnimatedTestShare(canvas, data, progress) {
       v = values[full] + (values[full+1] - values[full]) * frac;
       pts.push({ x: xAt(full + frac), y: yp(v) });
     }
-    const last = pts[pts.length - 1];
-    if (pts.length >= 2) {
+    return { pts, v, last: pts[pts.length - 1] };
+  };
+  const all = slice(total), tst = slice(tests);
+
+  if (all.pts.length >= 2) {
+    const area = (pts, color, a0, a1) => {
       smoothLine(ctx, pts);
-      ctx.lineTo(last.x, base);
+      ctx.lineTo(pts[pts.length - 1].x, base);
       ctx.lineTo(pts[0].x, base);
       ctx.closePath();
       const g = ctx.createLinearGradient(0, PAD.top, 0, base);
-      g.addColorStop(0, rgba(color, 0.24));
-      g.addColorStop(1, rgba(color, 0));
+      g.addColorStop(0, rgba(color, a0));
+      g.addColorStop(1, rgba(color, a1));
       ctx.fillStyle = g;
       ctx.fill();
-
+    };
+    const stroke = (pts, color) => {
       smoothLine(ctx, pts);
       ctx.strokeStyle = color;
       ctx.lineWidth = 2.5;
       ctx.lineJoin = 'round'; ctx.lineCap = 'round';
       ctx.stroke();
-    }
-    return { v, last, color };
-  });
+    };
+    // All code faintly, then the test share solidly on top of it.
+    area(all.pts, COLOR.allLines, 0.16, 0.03);
+    area(tst.pts, COLOR.testLines, 0.5, 0.14);
+    stroke(all.pts, COLOR.allLines);
+    stroke(tst.pts, COLOR.testLines);
+  }
 
-  // One playhead down from the higher of the two dots, then both dots.
-  const top = edges.reduce((a, b) => (b.last.y < a.last.y ? b : a));
-  playheadLine(ctx, top.last.x, top.last.y + 8, base, rgba(top.color, 0.55));
-  edges.forEach(e => playheadDot(ctx, e.last.x, e.last.y, e.color));
+  playheadLine(ctx, all.last.x, all.last.y + 8, base, rgba(COLOR.allLines, 0.55));
+  playheadDot(ctx, all.last.x, all.last.y, COLOR.allLines);
+  playheadDot(ctx, tst.last.x, tst.last.y, COLOR.testLines);
 
-  return { edgeIdx: full, lineShare: edges[0].v, fileShare: edges[1].v };
+  return { edgeIdx: full, total: all.v, tests: tst.v, xAt, top: PAD.top, base,
+           points: i => [{ y: yp(total[i]), color: COLOR.allLines }, { y: yp(tests[i]), color: COLOR.testLines }] };
 }
 
 /* ---------------- Stacked chart ---------------- */
@@ -1334,10 +1359,35 @@ function drawAnimatedChurn(canvas, churn, progress) {
   });
   if (edge.cx != null) playheadLine(ctx, edge.cx, PAD.top, PAD.top + CH, 'rgba(255,255,255,0.4)');
 
+  edge.series = series;
+  edge.revealed = Math.ceil(revealCount);
+  edge.top = PAD.top; edge.base = PAD.top + CH;
+  edge.left = PAD.left; edge.slotW = slotW;
   return edge;
 }
 
 /* ---------------- Chapter copy ---------------- */
+
+const PEOPLE_SHOWN = 8;
+function $peopleList(authors, count) {
+  const out = authors.slice(0, PEOPLE_SHOWN).map(a => {
+    const el = document.createElement('span');
+    el.className = 'person';
+    el.title = `${fmtInt(a.commits)} ${a.commits === 1 ? 'commit' : 'commits'}, first on ${fmtDate(a.first_date)}`;
+    const nm = document.createElement('span'); nm.textContent = a.name;
+    const pc = document.createElement('b'); pc.textContent = Math.round(a.pct) + '%';
+    el.append(nm, pc);
+    return el;
+  });
+  const rest = Math.max(0, (count || 0) - Math.min(PEOPLE_SHOWN, authors.length));
+  if (rest > 0) {
+    const m = document.createElement('span');
+    m.className = 'more';
+    m.textContent = `and ${fmtInt(rest)} more`;
+    out.push(m);
+  }
+  return out;
+}
 
 /* Headlines and ledes are written from the numbers once, on load. Everything
    goes in through textContent — commit messages and author names are
@@ -1395,13 +1445,18 @@ function drawAnimatedChurn(canvas, churn, progress) {
   if (S.busiest_day && S.busiest_day !== '—') l5 += ` ${S.busiest_day} is the busiest day.`;
   set('ledeContrib', l5.trim());
 
+  // Who they are: the top few by commits, then a count of the rest.
+  const ppl = $peopleList(S.authors || [], people);
+  const box = document.getElementById('peopleContrib');
+  if (box) box.replaceChildren(...ppl);
+
   // 6 · Tests (the chapter is removed when there are none)
   if (S.has_tests) {
     const t1 = Math.round(S.test_line_pct || 0);
     const t0 = Math.round(TEST_LINE_SHARE[0] || 0);
     set('headTests', t1 === t0 ? `Tests hold steady at ${t1}%.` : `Tests make up ${t1}% of the code.`);
-    let l6 = `${fmtInt(S.test_lines_now)} lines across ${fmtInt(S.test_files_now)} ${S.test_files_now === 1 ? 'file' : 'files'} ` +
-      `live in test folders, ${Math.round(S.test_file_pct || 0)}% of all files.`;
+    let l6 = `${fmtInt(S.test_lines_now)} of its ${fmtInt(S.lines_now)} lines live in test folders, ` +
+      `across ${fmtInt(S.test_files_now)} ${S.test_files_now === 1 ? 'file' : 'files'}.`;
     if (t1 !== t0) l6 += ` At the start it was ${t0}%.`;
     set('ledeTests', l6);
   }
@@ -1491,7 +1546,7 @@ function legendItem(color, label) {
   return k;
 }
 $('churnLegend').append(legendItem(COLOR.added, 'Added'), legendItem(COLOR.removed, 'Removed'));
-if (HAS_TESTS) $('testsLegend').append(legendItem(COLOR.testLines, 'Lines'), legendItem(COLOR.testFiles, 'Files'));
+if (HAS_TESTS) $('testsLegend').append(legendItem(COLOR.allLines, 'All code'), legendItem(COLOR.testLines, 'Tests'));
 EXTS_PLUS.forEach((ext, i) => $('extsLegend').appendChild(legendItem(EXT_COLORS_PLUS[i], extLabel(ext))));
 
 function renderExtsReadout(edgeIdx, extInfo) {
@@ -1552,9 +1607,11 @@ function stepToward(state) {
 function redraw() {
   let res = drawAnimatedLine(canvases.lines, DATA, 'lines', COLOR.lines, progressState.lines.current, MILESTONES);
   if (res) updateLineReadout('lines', res.edgeIdx, res.edgeValue);
+  afterDraw('lines', res);
 
   res = drawAnimatedLine(canvases.files, DATA, 'files', COLOR.files, progressState.files.current, null, true);
   if (res) updateLineReadout('files', res.edgeIdx, res.edgeValue, Math.round(res.edgeValue) === 1 ? 'file' : 'files');
+  afterDraw('files', res);
 
   redrawExts();
 
@@ -1566,24 +1623,203 @@ function redraw() {
     put(readouts.churn.added, '+' + fmtInt(res.added));
     put(readouts.churn.removed, '−' + fmtInt(res.removed));
   }
+  afterDraw('churn', res);
 
   res = drawAnimatedLine(canvases.contrib, DATA, 'authors', COLOR.contrib, progressState.contrib.current, null, true);
   if (res) updateLineReadout('contrib', res.edgeIdx, res.edgeValue, Math.round(res.edgeValue) === 1 ? 'contributor' : 'contributors');
+  afterDraw('contrib', res);
 
   if (HAS_TESTS) {
-    res = drawAnimatedTestShare(canvases.tests, DATA, progressState.tests.current);
+    res = drawAnimatedTests(canvases.tests, DATA, progressState.tests.current);
     const d = res && DATA[res.edgeIdx];
     if (d) {
       put(readouts.tests.date, dateAndCommit(d, res.edgeIdx));
-      put(readouts.tests.val, res.lineShare.toFixed(1) + '%');
+      put(readouts.tests.val, sharePct(res.tests, res.total).toFixed(1) + '%');
       const lg = $('testsLegend').children;
-      put(lg[0].querySelector('b'), res.lineShare.toFixed(1) + '%');
-      put(lg[1].querySelector('b'), res.fileShare.toFixed(1) + '%');
+      put(lg[0].querySelector('b'), fmtInt(res.total));
+      put(lg[1].querySelector('b'), fmtInt(res.tests));
     }
+    afterDraw('tests', res);
   }
 
   $('progressFill').style.transform = `scaleX(${railCurrent})`;
 }
+
+/* ---------------- Hover read-outs for the other charts ---------------- */
+
+/* The same idea as the file-type tooltip: point at a chart and it shows the
+   nearest commit that's already drawn (never the future), with a guide line
+   and a dot on each series there. Each chart supplies how to find the commit
+   under the cursor and what the tooltip says; the rest is shared. */
+const HOVER = {};     // chart key -> index under the cursor
+const LAST = {};      // chart key -> last draw result (geometry for hit-testing)
+const TIPS = {};      // chart key -> its tooltip element
+
+function afterDraw(key, res) {
+  LAST[key] = res;
+  const i = HOVER[key];
+  if (i == null || !res) return;
+  const revealedTo = res.revealed != null ? res.revealed - 1 : res.edgeIdx;
+  if (i > revealedTo) { HOVER[key] = null; if (TIPS[key]) TIPS[key].hidden = true; return; }
+  const ctx = canvases[key].getContext('2d');
+  const x = res.xAt ? res.xAt(i) : res.left + (i + 0.5) * res.slotW;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, res.top); ctx.lineTo(Math.round(x) + 0.5, res.base); ctx.stroke();
+  (res.points ? res.points(i) : []).forEach(p => {
+    ctx.fillStyle = INK.bg; ctx.beginPath(); ctx.arc(x, p.y, 5.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = p.color; ctx.lineWidth = 2.5; ctx.stroke();
+  });
+  ctx.restore();
+}
+
+/* Builds a tooltip from { head, rows: [{ color, label, value, pct, sel }],
+   total, sub, commit } and sits it beside the cursor inside the plot. */
+function fillTip(tip, spec, mx, my) {
+  tip.textContent = '';
+  const add = (cls, text) => { const el = document.createElement('div'); el.className = cls; if (text != null) el.textContent = text; tip.appendChild(el); return el; };
+  add('tip-head', spec.head);
+  (spec.rows || []).forEach(r => {
+    const row = add('tip-row' + (r.sel ? ' sel' : ''));
+    const dot = document.createElement('i');
+    if (r.color) dot.style.background = r.color; else dot.style.visibility = 'hidden';
+    const name = document.createElement('span'); name.textContent = r.label;
+    const val = document.createElement('b'); val.textContent = r.value == null ? '' : r.value;
+    row.append(dot, name, val);
+    if (r.pct != null) { const pc = document.createElement('em'); pc.textContent = r.pct; row.appendChild(pc); }
+  });
+  if (spec.total) add('tip-total', spec.total);
+  if (spec.sub) add('tip-sub', spec.sub);
+  if (spec.commit && (spec.commit.hash || spec.commit.message)) {
+    const f = add('tip-foot');
+    const h = document.createElement('span'); h.className = 'hash'; h.textContent = spec.commit.hash || '';
+    f.append(h, document.createTextNode(spec.commit.message || ''));
+  }
+  tip.hidden = false;
+  const box = tip.parentElement.getBoundingClientRect();
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  let x = mx + 16;
+  if (x + tw > box.width) x = mx - 16 - tw;
+  const y = Math.max(0, Math.min(box.height - th, my - th / 2));
+  tip.style.transform = `translate(${Math.max(0, x)}px, ${y}px)`;
+}
+
+// Nearest drawn commit on an x-indexed chart, within 40px.
+function nearestPoint(res, mx) {
+  let best = null, bestD = Infinity;
+  for (let i = 0; i <= res.edgeIdx; i++) {
+    const dx = Math.abs(res.xAt(i) - mx);
+    if (dx < bestD) { bestD = dx; best = i; }
+  }
+  return bestD <= 40 ? best : null;
+}
+// The churn bar under the cursor, if it's been revealed.
+function churnSlot(res, mx) {
+  const i = Math.floor((mx - res.left) / res.slotW);
+  return i >= 0 && i < res.revealed && i < res.series.length ? i : null;
+}
+
+function wireHover(key, nearest, build) {
+  const canvas = canvases[key], tip = $(key + 'Tip');
+  if (!canvas || !tip) return;
+  TIPS[key] = tip;
+  const leave = () => {
+    tip.hidden = true;
+    if (HOVER[key] != null) { HOVER[key] = null; redraw(); }
+  };
+  canvas.addEventListener('pointermove', ev => {
+    const res = LAST[key];
+    if (!res) return;
+    const r = canvas.getBoundingClientRect();
+    const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+    if (my < res.top - 4 || my > res.base + 4) return leave();
+    const i = nearest(res, mx);
+    if (i == null) return leave();
+    if (HOVER[key] !== i) { HOVER[key] = i; redraw(); }
+    fillTip(tip, build(i, res), mx, my);
+  });
+  canvas.addEventListener('pointerleave', leave);
+}
+
+const commitOf = d => ({ hash: d.hash, message: d.message });
+const signedInt = v => (v > 0 ? '+' : v < 0 ? '−' : '±') + fmtInt(Math.abs(v));
+// Change since the previous charted point, labelled with how far back that is.
+function sinceRow(i, key, unit) {
+  if (i === 0) return null;
+  const d = DATA[i], p = DATA[i - 1];
+  return { label: `Since #${commitNo(p, i - 1).toLocaleString()}`, value: signedInt((d[key] || 0) - (p[key] || 0)) + (unit ? ' ' + unit : '') };
+}
+
+wireHover('lines', nearestPoint, i => {
+  const d = DATA[i];
+  return {
+    head: dateAndCommit(d, i),
+    rows: [{ color: COLOR.lines, label: 'Lines of code', value: fmtInt(d.lines) }, sinceRow(i, 'lines')].filter(Boolean),
+    commit: commitOf(d),
+  };
+});
+
+wireHover('files', nearestPoint, i => {
+  const d = DATA[i];
+  return {
+    head: dateAndCommit(d, i),
+    rows: [
+      { color: COLOR.files, label: 'Files', value: fmtInt(d.files) },
+      sinceRow(i, 'files'),
+      { label: 'Average size', value: fmtInt(d.avg_file_size || 0) + ' lines' },
+    ].filter(Boolean),
+    commit: commitOf(d),
+  };
+});
+
+wireHover('churn', churnSlot, (i, res) => {
+  const c = res.series[i];
+  const net = c.added - c.removed;
+  return {
+    head: c.dateEnd && c.dateEnd !== c.date ? `${fmtDate(c.date)} – ${fmtDate(c.dateEnd)}` : fmtDate(c.date),
+    rows: [
+      { color: COLOR.added, label: 'Added', value: '+' + fmtInt(c.added) },
+      { color: COLOR.removed, label: 'Removed', value: '−' + fmtInt(c.removed) },
+    ],
+    total: `Net ${signedInt(net)} lines`,
+    sub: c.count > 1 ? `${fmtInt(c.count)} commits in this bar` : null,
+  };
+});
+
+/* Contributors: who had joined by this commit, newest first, with the ones
+   who joined since the previous point picked out. Works from the named list,
+   which is capped, so the count line stays the source of truth. */
+const AUTHORS = (STATS.authors || []).slice().sort((a, b) => a.first_commit - b.first_commit);
+wireHover('contrib', nearestPoint, i => {
+  const d = DATA[i], at = commitNo(d, i);
+  const prevAt = i > 0 ? commitNo(DATA[i - 1], i - 1) : 0;
+  const joined = AUTHORS.filter(a => a.first_commit <= at).reverse();
+  const shown = joined.slice(0, 6).map(a => ({
+    color: a.first_commit > prevAt ? COLOR.contrib : null,
+    label: a.name, value: 'since ' + fmtDate(a.first_date), sel: a.first_commit > prevAt,
+  }));
+  const more = (d.authors || joined.length) - shown.length;
+  return {
+    head: dateAndCommit(d, i),
+    rows: [{ color: COLOR.contrib, label: 'Contributors', value: fmtInt(d.authors || 0) }].concat(shown),
+    sub: more > 0 ? `and ${fmtInt(more)} earlier` : null,
+    commit: commitOf(d),
+  };
+});
+
+if (HAS_TESTS) wireHover('tests', nearestPoint, i => {
+  const d = DATA[i], t = d.test_lines || 0, all = d.lines || 0;
+  return {
+    head: dateAndCommit(d, i),
+    rows: [
+      { color: COLOR.allLines, label: 'All code', value: fmtInt(all) },
+      { color: COLOR.testLines, label: 'Tests', value: fmtInt(t), pct: sharePct(t, all).toFixed(1) + '%' },
+      { label: 'Everything else', value: fmtInt(all - t), pct: sharePct(all - t, all).toFixed(1) + '%' },
+    ],
+    sub: `${fmtInt(d.test_files || 0)} of ${fmtInt(d.files || 0)} files are tests`,
+    commit: commitOf(d),
+  };
+});
 
 /* ---------------- File-type chart: hover + pick ---------------- */
 

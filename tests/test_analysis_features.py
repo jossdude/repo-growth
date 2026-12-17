@@ -264,3 +264,20 @@ def test_test_share_empty_when_tests_excluded(excludable_repo):
                             exclude_dirs="tests")
     assert analysis["stats"]["has_tests"] is False
     assert analysis["stats"]["test_line_pct"] == 0
+
+
+def test_authors_are_listed_with_commits_and_first_commit(tmp_path):
+    repo = _init_repo(tmp_path, "main")
+    _commit_file(repo, "a.py", "line\n", "first")
+    with repo.config_writer() as cw:
+        cw.set_value("user", "name", "Second Person")
+    _commit_file(repo, "b.py", "line\n", "second")
+    _commit_file(repo, "c.py", "line\n", "third")
+    analysis = analyse_repo(_repo_path(repo), progress=lambda m: None)
+    repo.close()
+    authors = analysis["stats"]["authors"]
+    assert [a["name"] for a in authors] == ["Second Person", "Test User"]
+    assert [a["commits"] for a in authors] == [2, 1]
+    assert authors[0]["first_commit"] == 2
+    assert authors[1]["first_commit"] == 1
+    assert authors[0]["pct"] == round(100 * 2 / 3, 1)
