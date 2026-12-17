@@ -5,7 +5,7 @@
 [![Latest release](https://img.shields.io/github/v/release/jossdude/repo-growth?color=08865a&label=download)](https://github.com/jossdude/repo-growth/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/jossdude/repo-growth/total?color=08865a)](https://github.com/jossdude/repo-growth/releases)
 [![License](https://img.shields.io/github/license/jossdude/repo-growth?color=08865a)](LICENSE)
-![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-08865a)
+![Platforms](https://img.shields.io/badge/platform-Windows-08865a)
 
 Visualise how a Git repository has grown over time. Generates self-contained, interactive HTML — your choice of a **static dashboard**, an **animated scroll-through story**, or both.
 
@@ -26,18 +26,16 @@ Works on local clones — including private repos. The analysis runs entirely on
 
 ## Download
 
-Prefer not to install Python? Grab a ready-to-run build from the [Releases page](../../releases):
+Prefer not to install Python? Grab a ready-to-run Windows build from the [Releases page](../../releases):
 
 - **Windows (installer)** — `RepoGrowth-Setup.exe` — installs for the current user only, so there's no admin prompt. Adds a Start Menu entry (and optionally a desktop shortcut) and a normal uninstall entry in Apps & features.
 - **Windows (portable)** — `RepoGrowth-windows.exe` — a single file, nothing installed. Run it from anywhere.
-- **macOS** — `RepoGrowth-macos.zip` (unzip to get `RepoGrowth.app`; see the note below)
-- **Linux** — `RepoGrowth-linux` (`chmod +x RepoGrowth-linux`, then run it)
 
-These bundle Python and all dependencies, so there's nothing to install — **except Git**, which Repo Growth still calls to read repositories, so it must be installed and on your `PATH`.
+Both are the same app; pick whichever suits you. They bundle Python and all dependencies, so there's nothing to install — **except Git**, which Repo Growth still calls to read repositories, so it must be installed and on your `PATH`.
 
 > **Windows first launch:** the builds are unsigned, so SmartScreen shows a "Windows protected your PC" warning. Click **More info** → **Run anyway**.
 
-> **macOS first launch:** the app is unsigned, so macOS blocks it the first time. Right-click `RepoGrowth.app` → **Open** → **Open**, or run `xattr -dr com.apple.quarantine RepoGrowth.app`. After that it opens normally.
+Releases up to v0.3.5 also shipped macOS and Linux builds. Newer releases are Windows-only; on macOS or Linux, [run it from source](#install).
 
 ### Updating
 
@@ -48,8 +46,7 @@ How the update installs depends on which build you're running:
 | Build | What happens |
 | --- | --- |
 | Windows, installed | Downloads `RepoGrowth-Setup.exe` and runs it silently; the app closes and reopens on the new version. |
-| Windows / Linux, portable | Downloads the new program, renames the running one aside, moves the new one into place and restarts. The old copy is deleted on the next launch. |
-| macOS | Check only — it tells you what's available and opens the Releases page. |
+| Windows, portable | Downloads the new program, renames the running one aside, moves the new one into place and restarts. The old copy is deleted on the next launch. |
 | Running from source | Not applicable; `git pull`. |
 
 Downloads come from the GitHub Releases API and are refused if the URL or any redirect leaves `github.com`. The portable swap needs write access to the folder the program sits in, so a portable copy in `C:\Program Files` can't update itself — use the installer, or keep the portable build somewhere you own.
@@ -139,7 +136,7 @@ pip install -r requirements-dev.txt
 pyinstaller repo_growth.spec
 ```
 
-The result lands in `dist/` — `RepoGrowth.exe` on Windows, `RepoGrowth` on Linux, `RepoGrowth.app` on macOS. PyInstaller only builds for the OS it runs on, so the GitHub Actions workflow ([`.github/workflows/build.yml`](.github/workflows/build.yml)) builds all three when a `v*` tag is pushed and attaches them to the Release.
+The result lands in `dist/` — `RepoGrowth.exe` on Windows, `RepoGrowth` on Linux, `RepoGrowth.app` on macOS. PyInstaller only builds for the OS it runs on. The GitHub Actions workflow ([`.github/workflows/build.yml`](.github/workflows/build.yml)) builds the Windows program and installer when a `v*` tag is pushed and attaches them to the Release.
 
 ### Windows installer
 
