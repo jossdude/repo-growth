@@ -30,23 +30,12 @@ jobs:
           MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' \
             "$(bash .github/find-iscc.sh)" "/DAppVersion=0.0.0" installer/repo_growth.iss
 
+  # Windows only: the portable program and its installer. macOS and Linux
+  # builds were dropped; both still run from source.
   build:
     if: github.event_name == 'push'
-    name: Build ${{ matrix.label }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            label: windows
-            asset: RepoGrowth-windows.exe
-          - os: macos-latest
-            label: macos
-            asset: RepoGrowth-macos.zip
-          - os: ubuntu-22.04
-            label: linux
-            asset: RepoGrowth-linux
+    name: Build windows
+    runs-on: windows-latest
 
     steps:
       - uses: actions/checkout@v7
@@ -80,22 +69,11 @@ jobs:
       - name: Build
         run: pyinstaller repo_growth.spec
 
-      - name: Package (Windows)
-        if: matrix.label == 'windows'
+      - name: Package portable
         shell: bash
-        run: cp dist/RepoGrowth.exe "${{ matrix.asset }}"
+        run: cp dist/RepoGrowth.exe RepoGrowth-windows.exe
 
-      - name: Package (Linux)
-        if: matrix.label == 'linux'
-        shell: bash
-        run: cp dist/RepoGrowth "${{ matrix.asset }}"
-
-      - name: Package (macOS)
-        if: matrix.label == 'macos'
-        run: ditto -c -k --keepParent dist/RepoGrowth.app "${{ matrix.asset }}"
-
-      - name: Build installer (Windows)
-        if: matrix.label == 'windows'
+      - name: Build installer
         shell: bash
         run: |
           choco install innosetup --no-progress -y
@@ -108,5 +86,5 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: |
-            ${{ matrix.asset }}
-            ${{ matrix.label == 'windows' && 'RepoGrowth-Setup.exe' || '' }}
+            RepoGrowth-windows.exe
+            RepoGrowth-Setup.exe
