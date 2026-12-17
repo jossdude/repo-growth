@@ -208,3 +208,29 @@ def test_cleanup_is_a_no_op_from_source(monkeypatch, tmp_path):
 
     updater.cleanup_old_build()
     assert old.exists()
+
+
+@pytest.mark.parametrize("mode", ["portable", "installer"])
+def test_update_launches_with_a_fresh_pyinstaller_environment(monkeypatch, tmp_path, mode):
+    """The new build must unpack itself, not reuse the old build's temp folder.
+
+    Inheriting _PYI_* made v0.3.3, started by v0.3.2's updater, load v0.3.2's
+    Pillow binaries ("_imaging extension was built for another version").
+    """
+    exe = tmp_path / "RepoGrowth.exe"
+    exe.write_text("old")
+    new = tmp_path / "download.exe"
+    new.write_text("new")
+    monkeypatch.setattr(updater, "app_path", lambda: str(exe))
+    monkeypatch.setenv("_PYI_APPLICATION_HOME_DIR", str(tmp_path / "_MEI123"))
+    monkeypatch.setenv("_PYI_PARENT_PROCESS_LEVEL", "1")
+    monkeypatch.setenv("_MEIPASS2", str(tmp_path / "_MEI123"))
+    envs = []
+    monkeypatch.setattr(updater.subprocess, "Popen", lambda cmd, **kw: envs.append(kw.get("env")))
+    updater.apply_update(str(new), mode=mode)
+    env = envs[0]
+    assert env is not None
+    assert env["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
+    assert not any(k.startswith("_PYI_") for k in env)
+    assert "_MEIPASS2" not in env
+    assert env.get("PATH") == os.environ.get("PATH")

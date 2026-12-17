@@ -80,3 +80,20 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#StringChange(AppN
 ; Left behind if an in-app update was interrupted between the rename and the
 ; move; harmless, but no reason to leave it on disk after uninstalling.
 Type: files; Name: "{app}\{#AppExe}.old"
+
+[Code]
+// The in-app updater of an older build starts this installer, and the app we
+// launch from [Run] inherits its environment, including the old build's
+// PyInstaller variables. Then the new build would load the old build's
+// unpacked libraries (a Pillow version clash, or a missing python312.dll once
+// the old build has exited). Builds from 0.3.4 on clear this themselves; this
+// covers updates started by 0.3.3 and earlier. Setting it in our own process
+// is enough: [Run] children inherit it.
+function SetEnvironmentVariable(lpName: String; lpValue: String): Boolean;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
+function InitializeSetup(): Boolean;
+begin
+  SetEnvironmentVariable('PYINSTALLER_RESET_ENVIRONMENT', '1');
+  Result := True;
+end;
