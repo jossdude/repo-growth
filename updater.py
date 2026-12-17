@@ -215,6 +215,25 @@ def _quiet_remove(path):
         pass
 
 
+def _launch_env():
+    """Environment for starting the installer or the new build.
+
+    A PyInstaller one-file program unpacks itself to a temp folder and tells
+    its own restarts where that is through _PYI_* variables (_MEIPASS2 on
+    older bootloaders). A child inherits them, so without this the *new*
+    build, started by us or by the installer we started, would load the
+    *old* build's unpacked libraries: mismatched Pillow binaries, or a
+    missing python312.dll once we've exited and that folder is deleted.
+    PYINSTALLER_RESET_ENVIRONMENT is PyInstaller's switch for "this is an
+    independent program, unpack your own"; the variables are dropped too,
+    for bootloaders that predate it.
+    """
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith("_PYI_") and k.upper() != "_MEIPASS2"}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
 def apply_update(downloaded, mode=None):
     """Install `downloaded` over this build and start the new one.
 
@@ -229,7 +248,7 @@ def apply_update(downloaded, mode=None):
         # [Run] entry relaunches the app when it finishes.
         subprocess.Popen(
             [downloaded, "/SILENT", "/CLOSEAPPLICATIONS", "/NORESTART"],
-            close_fds=True,
+            close_fds=True, env=_launch_env(),
         )
         return mode
 
@@ -256,7 +275,7 @@ def apply_update(downloaded, mode=None):
         os.replace(old, exe)  # put the working build back
         raise UpdateError(f"Couldn't install the update: {e}") from e
 
-    subprocess.Popen([exe], close_fds=True)
+    subprocess.Popen([exe], close_fds=True, env=_launch_env())
     return mode
 
 
