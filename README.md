@@ -82,6 +82,14 @@ While it runs, a panel over the form shows which commit it's on, roughly how lon
 
 Everything in the report then describes that window alone: growth is measured from the first commit inside it, not from the repo's first commit, and the commit count, contributor and churn figures follow the same window.
 
+**Contributors** are counted by the name on each commit, after the repo's [`.mailmap`](https://git-scm.com/docs/gitmailmap) is applied. So if you've committed under two names (say `jossdude` on one machine and `Joss Redfern` on another), add a `.mailmap` to the repo's root to count them as one person:
+
+```
+Joss Redfern <you@example.com> jossdude <old@example.com>
+```
+
+Each line maps the name and email on the right to the name and email on the left. `git shortlog -sne` lists the names and emails a repo's commits use.
+
 Files are saved inside the target repo at `<repo>/Repo Growth/<repo>_growth_<YYYY-MM-DD>.html` (the animated one gets an `_animated` suffix). A date range adds its own tag to the filename, so an all-time chart and a last-week chart made on the same day don't overwrite each other. The folder is created automatically.
 
 > Tip: add `Repo Growth/` to that repo's `.gitignore` to keep generated charts out of version control.

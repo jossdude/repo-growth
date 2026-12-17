@@ -277,11 +277,42 @@ def file_sizes_for_commit(commit, cache, exclude_dirs=()):
     return out
 
 
-def _author_name(commit):
+def _author_name(commit, mailmap=None):
+    """The commit's author, as the repo's .mailmap says to show them.
+
+    `mailmap` is from mailmapped_authors(); without it (or for a commit it
+    doesn't cover) this falls back to the raw name on the commit.
+    """
+    if mailmap:
+        name = mailmap.get(commit.hexsha)
+        if name:
+            return name
     try:
         return commit.author.name or "Unknown"
     except Exception:
         return "Unknown"
+
+
+def mailmapped_authors(repo, rev):
+    """{commit sha: author name after .mailmap} for every commit in `rev`.
+
+    One `git log` does the mapping for the whole history: %aN is git's own
+    mailmap-aware author name, so this honours .mailmap and mailmap.file
+    exactly as `git shortlog` would, and someone who committed as "jossdude"
+    and as "Joss Redfern" counts once. A repo without a mailmap gets the
+    names unchanged. Returns {} if git can't produce it, which falls back
+    to the raw names.
+    """
+    try:
+        out = repo.git.log(rev, "--format=%H%x00%aN")
+    except Exception:
+        return {}
+    names = {}
+    for line in out.splitlines():
+        sha, sep, name = line.partition("\x00")
+        if sep and name:
+            names[sha] = name
+    return names
 
 
 def _streak_and_gap(week_keys):
@@ -710,7 +741,9 @@ def _analyse(repo, repo_path, progress, target_points, progress_pct,
         all_commits = list(repo.iter_commits(rev))
     except git.GitCommandError as e:
         progress(f"Couldn't read '{rev}' ({e}); falling back to HEAD")
-        all_commits = list(repo.iter_commits("HEAD"))
+        rev = "HEAD"
+        all_commits = list(repo.iter_commits(rev))
+    mailmap = mailmapped_authors(repo, rev)
 
     # Narrow to the window before anything else, so every statistic below —
     # counts, authors, churn, growth rate — describes that period alone.
@@ -751,7 +784,7 @@ def _analyse(repo, repo_path, progress, target_points, progress_pct,
     dow_hist = [0] * 7
     hour_hist = [0] * 24
     for pos, c in enumerate(all_commits, 1):  # oldest first
-        name = _author_name(c)
+        name = _author_name(c, mailmap)
         author_counts[name] += 1
         if name not in author_first:
             author_first[name] = (
@@ -767,7 +800,7 @@ def _analyse(repo, repo_path, progress, target_points, progress_pct,
     authors_at_sample = []
     for gi in indices:
         while cursor <= gi:
-            seen_authors.add(_author_name(all_commits[cursor]))
+            seen_authors.add(_author_name(all_commits[cursor], mailmap))
             cursor += 1
         authors_at_sample.append(len(seen_authors))
 
